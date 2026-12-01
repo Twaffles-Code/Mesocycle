@@ -142,9 +142,10 @@ function SetForm(props: {
   onSkip: () => void
   onReset: () => void
 }) {
+  const { store } = useRouteData()
   const set = props.meso.weeks.find((w) => w.id === props.setRef.weekId)!.days.find((d) => d.id === props.setRef.dayId)!.exercises.find((e) => e.id === props.setRef.exerciseId)!.sets[props.index]!
-  const [initial] = useState(() => suggestedEntry(props.meso, props.setRef))
-  const [previous] = useState(() => previousPerformance(props.meso, props.setRef))
+  const [initial] = useState(() => suggestedEntry(props.meso, props.setRef, store.mesos))
+  const [previous] = useState(() => previousPerformance(props.meso, props.setRef, store.mesos))
   const [weight, setWeight] = useState(initial.weight)
   const [reps, setReps] = useState(initial.reps)
   const [rir, setRir] = useState(initial.rir)
@@ -164,7 +165,7 @@ function SetForm(props: {
       <p className="target">Target: {setTarget(set, props.units)}</p>
       {previous && (
         <p className="muted small">
-          {weekLabel(props.meso, previous.weekIndex)}: {performed(previous, props.units)}
+          {previous.source ? `${previous.source.name} · ` : ''}{weekLabel(previous.source ?? props.meso, previous.weekIndex)}: {performed(previous, props.units)}
         </p>
       )}
 
