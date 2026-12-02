@@ -133,13 +133,15 @@ export interface PreviousSet {
   rir: number | null
   /** Index of the week it came from; pass it to weekLabel() to show "Week 2". */
   weekIndex: number
+  /** Set when it came from an earlier meso rather than this one. */
+  source?: Meso
 }
 
 /**
  * The same set (same exercise name, same set number) from the most recent
  * earlier week where it was logged. Checks the same day slot first, then any day.
  */
-export function previousPerformance(meso: Meso, ref: SetRef): PreviousSet | null {
+export function previousPerformance(meso: Meso, ref: SetRef, allMesos: Meso[] = []): PreviousSet | null {
   const weekIndex = findWeekIndex(meso, ref.weekId)
   const week = meso.weeks[weekIndex]
   const dayIndex = week?.days.findIndex((d) => d.id === ref.dayId) ?? -1
@@ -157,6 +159,22 @@ export function previousPerformance(meso: Meso, ref: SetRef): PreviousSet | null
       if (set?.status === 'done') return { weight: set.weight, reps: set.reps, rir: set.rir, weekIndex: w }
     }
   }
+  return fromEarlierMeso(meso, key, setIndex, allMesos)
+}
+
+/** Falls back to the latest logged week of the same lift in the most recent earlier meso that has it. */
+function fromEarlierMeso(meso: Meso, key: string, setIndex: number, allMesos: Meso[]): PreviousSet | null {
+  const earlier = allMesos.filter((m) => m.id !== meso.id && m.createdAt < meso.createdAt).sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+  for (const other of earlier) {
+    for (let w = other.weeks.length - 1; w >= 0; w--) {
+      for (const day of other.weeks[w]!.days) {
+        const match = day.exercises.find((e) => exerciseKey(e.name) === key)
+        if (!match) continue
+        const set = match.sets[setIndex]?.status === 'done' ? match.sets[setIndex] : match.sets.filter((s) => s.status === 'done').at(-1)
+        if (set) return { weight: set.weight, reps: set.reps, rir: set.rir, weekIndex: w, source: other }
+      }
+    }
+  }
   return null
 }
 
@@ -165,7 +183,7 @@ export function previousPerformance(meso: Meso, ref: SetRef): PreviousSet | null
  * weight comes from the set you just did, else last week, else the plan; reps
  * and RIR are left for you to type, because those are the honest part.
  */
-export function suggestedEntry(meso: Meso, ref: SetRef): SetEntry {
+export function suggestedEntry(meso: Meso, ref: SetRef, allMesos: Meso[] = []): SetEntry {
   const ex = meso.weeks.find((w) => w.id === ref.weekId)?.days.find((d) => d.id === ref.dayId)?.exercises.find((e) => e.id === ref.exerciseId)
   const setIndex = ex?.sets.findIndex((s) => s.id === ref.setId) ?? -1
   const set = ex?.sets[setIndex]
@@ -173,6 +191,6 @@ export function suggestedEntry(meso: Meso, ref: SetRef): SetEntry {
   if (set.status === 'done') return { weight: set.weight, reps: set.reps, rir: set.rir }
 
   const earlierThisSession = ex.sets.slice(0, setIndex).filter((s) => s.status === 'done').at(-1)
-  const weight = earlierThisSession?.weight ?? previousPerformance(meso, ref)?.weight ?? set.targetWeight
+  const weight = earlierThisSession?.weight ?? previousPerformance(meso, ref, allMesos)?.weight ?? set.targetWeight
   return { weight: weight ?? null, reps: null, rir: null }
 }

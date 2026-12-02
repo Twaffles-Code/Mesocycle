@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { makeBackup, parseBackup } from '../domain/backup'
+import { lastBackupAfterRestore, makeBackup, parseBackupFile } from '../domain/backup'
 import { parseConfig } from '../domain/config'
 import { EXAMPLE_CONFIG } from '../domain/exampleConfig'
 import { isInstalledApp, preferences, requestPersistentStorage, type PersistenceState } from '../storage/persistence'
 import { useMesoStore } from '../state/storeContext'
+import { checkForUpdate, reloadFresh } from '../ui/appUpdate'
 import { ProblemList, Screen } from '../ui/components'
 import { downloadJson, today } from '../ui/files'
 import { paths } from '../ui/useRouteData'
@@ -36,10 +37,12 @@ export function DataScreen() {
     if (!file) return
     setErrors([])
     setMessage(null)
-    const result = parseBackup(await file.text())
+    const result = parseBackupFile(await file.text())
     if (!result.ok) return setErrors(result.errors)
-    if (!window.confirm(`Restore ${result.value.length} meso(s)? Mesos already on this phone with the same id will be overwritten by the backup's version.`)) return
-    const { added, replaced } = await store.restore(result.value)
+    if (!window.confirm(`Restore ${result.value.mesos.length} meso(s)? Mesos already on this phone with the same id will be overwritten by the backup's version.`)) return
+    const { added, replaced } = await store.restore(result.value.mesos)
+    const last = lastBackupAfterRestore(preferences.lastBackupAt(), result.value.exportedAt)
+    if (last) preferences.setLastBackupAt(last)
     setMessage(`Restored: ${added} added, ${replaced} replaced.`)
   }
 
@@ -128,7 +131,42 @@ export function DataScreen() {
         />
       </section>
 
-      <p className="muted small">Build {__BUILD_HASH__} · {__BUILD_DATE__}</p>
+      <AppVersion />
     </Screen>
+  )
+}
+
+/** Shows which build is running and gets the newest one from the server. */
+function AppVersion() {
+  const [status, setStatus] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+
+  async function update() {
+    setBusy(true)
+    setStatus('Checking…')
+    const result = await checkForUpdate()
+    if (result.kind === 'available') {
+      setStatus(`New version found (${result.build}). Reloading…`)
+      await reloadFresh()
+      return
+    }
+    setBusy(false)
+    setStatus(result.kind === 'current' ? "You're on the latest version." : "Couldn't reach the server. Try again when you have signal.")
+  }
+
+  return (
+    <section className="card">
+      <h2 className="card-title">App version</h2>
+      <p className="muted small">
+        Build {__BUILD_HASH__} · {__BUILD_DATE__}. Your workouts aren't affected by updating.
+      </p>
+      {status && <p className="small">{status}</p>}
+      <button className="btn btn-block" onClick={() => void update()} disabled={busy}>
+        Check for update
+      </button>
+      <button className="btn btn-ghost btn-block" onClick={() => void reloadFresh()} disabled={busy}>
+        Force reload
+      </button>
+    </section>
   )
 }

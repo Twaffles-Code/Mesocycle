@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { makeBackup, parseBackup } from './backup'
+import { lastBackupAfterRestore, makeBackup, parseBackup, parseBackupFile } from './backup'
 import { configFromPlan, parseConfig } from './config'
 import { EXAMPLE_CONFIG } from './exampleConfig'
 import { createMeso } from './meso'
@@ -114,5 +114,20 @@ describe('backups', () => {
     const result = parseBackup(JSON.stringify(EXAMPLE_CONFIG))
     expect(result.ok).toBe(false)
     if (!result.ok) expect(result.errors[0]).toMatch(/config file/)
+  })
+
+  it('exposes the export time of a backup file', () => {
+    const result = parseBackupFile(JSON.stringify(makeBackup([], new Date('2026-01-05T10:00:00Z'))))
+    expect(result.ok && result.value.exportedAt).toBe('2026-01-05T10:00:00.000Z')
+  })
+
+  it('records the restored backup time without overwriting a newer one', () => {
+    const old = '2026-01-05T10:00:00.000Z'
+    const recent = '2026-02-01T10:00:00.000Z'
+    expect(lastBackupAfterRestore(null, old)).toBe(old)
+    expect(lastBackupAfterRestore(old, recent)).toBe(recent)
+    expect(lastBackupAfterRestore(recent, old)).toBe(recent)
+    expect(lastBackupAfterRestore(recent, 'garbage')).toBe(recent)
+    expect(lastBackupAfterRestore(null, 'garbage')).toBeNull()
   })
 })

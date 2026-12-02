@@ -138,3 +138,16 @@ describe('suggested numbers', () => {
     expect(suggestedEntry(meso, ref(meso, 0, 0, 0, 0))).toEqual({ weight: 77.5, reps: 8, rir: 0 })
   })
 })
+
+describe('previous performance across mesos', () => {
+  it('falls back to the last logged week of the same lift in an earlier meso', () => {
+    const old = createMeso({ ...plan, name: 'Old' }, new Date('2026-01-01'))
+    const logged = logSet(old, ref(old, 1, 0, 0, 0), { weight: 80, reps: 10, rir: 2 })
+    const fresh = createMeso({ ...plan, name: 'New' }, new Date('2026-02-01'))
+    const prev = previousPerformance(fresh, ref(fresh, 0, 0, 0, 0), [logged, fresh])
+    expect(prev).toMatchObject({ weight: 80, reps: 10, weekIndex: 1 })
+    expect(prev?.source?.name).toBe('Old')
+    expect(suggestedEntry(fresh, ref(fresh, 0, 0, 0, 0), [logged, fresh]).weight).toBe(80)
+    expect(previousPerformance(fresh, ref(fresh, 0, 0, 0, 0))).toBeNull()
+  })
+})
