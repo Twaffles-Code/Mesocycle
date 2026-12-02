@@ -54,7 +54,7 @@ export function makeBackup(mesos: Meso[], now: Date = new Date()): Backup {
   return { app: BACKUP_APP_ID, version: 1, exportedAt: now.toISOString(), mesos }
 }
 
-export function parseBackup(text: string): ParseResult<Meso[]> {
+export function parseBackupFile(text: string): ParseResult<Backup> {
   let json: unknown
   try {
     json = JSON.parse(text)
@@ -68,5 +68,19 @@ export function parseBackup(text: string): ParseResult<Meso[]> {
   if (!result.success) {
     return { ok: false, errors: result.error.issues.slice(0, 5).map((i) => `${i.path.join('.') || 'file'}: ${i.message}`) }
   }
-  return { ok: true, value: result.data.mesos }
+  return { ok: true, value: result.data }
+}
+
+export function parseBackup(text: string): ParseResult<Meso[]> {
+  const result = parseBackupFile(text)
+  return result.ok ? { ok: true, value: result.value.mesos } : result
+}
+
+// After restoring a backup, the time to record as "last backed up": the file's
+// own export time, unless that's unreadable or older than what we already have.
+export function lastBackupAfterRestore(existing: string | null, exportedAt: string): string | null {
+  const restored = Date.parse(exportedAt)
+  if (Number.isNaN(restored)) return existing
+  const current = existing ? Date.parse(existing) : NaN
+  return Number.isNaN(current) || restored > current ? new Date(restored).toISOString() : existing
 }

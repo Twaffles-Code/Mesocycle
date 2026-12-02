@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { makeBackup, parseBackup } from '../domain/backup'
+import { lastBackupAfterRestore, makeBackup, parseBackupFile } from '../domain/backup'
 import { parseConfig } from '../domain/config'
 import { EXAMPLE_CONFIG } from '../domain/exampleConfig'
 import { isInstalledApp, preferences, requestPersistentStorage, type PersistenceState } from '../storage/persistence'
@@ -36,10 +36,12 @@ export function DataScreen() {
     if (!file) return
     setErrors([])
     setMessage(null)
-    const result = parseBackup(await file.text())
+    const result = parseBackupFile(await file.text())
     if (!result.ok) return setErrors(result.errors)
-    if (!window.confirm(`Restore ${result.value.length} meso(s)? Mesos already on this phone with the same id will be overwritten by the backup's version.`)) return
-    const { added, replaced } = await store.restore(result.value)
+    if (!window.confirm(`Restore ${result.value.mesos.length} meso(s)? Mesos already on this phone with the same id will be overwritten by the backup's version.`)) return
+    const { added, replaced } = await store.restore(result.value.mesos)
+    const last = lastBackupAfterRestore(preferences.lastBackupAt(), result.value.exportedAt)
+    if (last) preferences.setLastBackupAt(last)
     setMessage(`Restored: ${added} added, ${replaced} replaced.`)
   }
 
