@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { createMeso, exerciseProgress } from './meso'
 import {
+  liftHistory,
   logSet,
   nextExercise,
   nextPendingSetIndex,
@@ -16,7 +17,7 @@ import {
 import { makeBackup, parseBackup } from './backup'
 import { plan } from './testFixtures'
 import { performed } from '../ui/format'
-import type { Meso } from './types'
+import type { Meso, MesoPlan } from './types'
 
 /** Ref to set `s` of exercise `e` on day `d` of week `w`. */
 function ref(meso: Meso, w: number, d: number, e: number, s: number): SetRef {
@@ -128,7 +129,7 @@ describe('suggested numbers', () => {
   it("uses last week's weight for the same set", () => {
     let meso = createMeso(plan)
     meso = logSet(meso, ref(meso, 0, 0, 0, 2), { weight: 70, reps: 12, rir: 2 })
-    expect(previousPerformance(meso, ref(meso, 1, 0, 0, 2))).toEqual({ weight: 70, reps: 12, rir: 2, weekIndex: 0 })
+    expect(previousPerformance(meso, ref(meso, 1, 0, 0, 2))).toMatchObject({ weight: 70, reps: 12, rir: 2, weekIndex: 0, dayName: 'Upper 1', sameRange: true })
     expect(suggestedEntry(meso, ref(meso, 1, 0, 0, 2)).weight).toBe(70)
   })
 
@@ -149,5 +150,75 @@ describe('previous performance across mesos', () => {
     expect(prev?.source?.name).toBe('Old')
     expect(suggestedEntry(fresh, ref(fresh, 0, 0, 0, 0), [logged, fresh]).weight).toBe(80)
     expect(previousPerformance(fresh, ref(fresh, 0, 0, 0, 0))).toBeNull()
+  })
+})
+
+describe('previous performance for a lift done in two rep ranges', () => {
+  // Leg press twice a week: heavy 8-12 on Lower 1, light 15-20 on Lower 2.
+  const twoRanges: MesoPlan = {
+    name: 'Mass',
+    units: 'lb',
+    trainingWeeks: 4,
+    days: [
+      { name: 'Lower 1', exercises: [{ name: 'Leg Press', sets: [1, 2].map(() => ({ targetReps: '8-12', targetRir: '1-2', targetWeight: null })) }] },
+      { name: 'Lower 2', exercises: [{ name: 'Leg Press', sets: [1, 2].map(() => ({ targetReps: '15-20', targetRir: '1-2', targetWeight: null })) }] },
+    ],
+  }
+  const heavy = { weight: 405, reps: 12, rir: 2 }
+  const light = { weight: 360, reps: 20, rir: 2 }
+
+  function loggedOldMeso() {
+    let old = createMeso({ ...twoRanges, name: 'Mass 3' }, new Date('2026-10-01'))
+    for (const w of [0, 3]) {
+      old = logSet(old, ref(old, w, 0, 0, 0), heavy)
+      old = logSet(old, ref(old, w, 1, 0, 0), light)
+    }
+    return old
+  }
+
+  it("shows last meso's same-range day, not the other day's", () => {
+    const old = loggedOldMeso()
+    const fresh = createMeso({ ...twoRanges, name: 'Mass 4' }, new Date('2026-11-01'))
+    const all = [old, fresh]
+    expect(previousPerformance(fresh, ref(fresh, 0, 1, 0, 0), all)).toMatchObject({ ...light, weekIndex: 3, dayName: 'Lower 2', sameRange: true })
+    expect(previousPerformance(fresh, ref(fresh, 0, 0, 0, 0), all)).toMatchObject({ ...heavy, weekIndex: 3, dayName: 'Lower 1', sameRange: true })
+    expect(suggestedEntry(fresh, ref(fresh, 0, 1, 0, 0), all).weight).toBe(360)
+  })
+
+  it('within a meso, uses the same rep range even when the same day had nothing logged', () => {
+    let meso = createMeso(twoRanges)
+    meso = logSet(meso, ref(meso, 0, 0, 0, 0), heavy)
+    meso = logSet(meso, ref(meso, 1, 1, 0, 0), light)
+    // Week 3 Lower 2: last week's Lower 2 is in range.
+    expect(previousPerformance(meso, ref(meso, 2, 1, 0, 0))).toMatchObject({ weight: 360, weekIndex: 1 })
+    // Week 3 Lower 1: week 2 Lower 1 wasn't logged, so skip week 2's light day and go back to week 1.
+    expect(previousPerformance(meso, ref(meso, 2, 0, 0, 0))).toMatchObject({ weight: 405, weekIndex: 0, dayName: 'Lower 1' })
+  })
+
+  it('falls back to another range, flagged, when this range was never done', () => {
+    let meso = createMeso(twoRanges)
+    meso = logSet(meso, ref(meso, 0, 0, 0, 0), heavy)
+    expect(previousPerformance(meso, ref(meso, 1, 1, 0, 0))).toMatchObject({ weight: 405, targetReps: '8-12', sameRange: false })
+  })
+
+  it('treats en dashes and spaces in a rep range as the same range', () => {
+    const old = loggedOldMeso()
+    const fresh = createMeso(
+      { ...twoRanges, days: twoRanges.days.map((d) => ({ ...d, exercises: d.exercises.map((e) => ({ ...e, sets: e.sets.map((s) => ({ ...s, targetReps: s.targetReps.replace('-', ' – ') })) })) })) },
+      new Date('2026-11-01'),
+    )
+    expect(previousPerformance(fresh, ref(fresh, 0, 1, 0, 0), [old, fresh])).toMatchObject({ weight: 360, sameRange: true })
+  })
+
+  it('lists every earlier logged session newest first, across mesos', () => {
+    const old = loggedOldMeso()
+    let fresh = createMeso({ ...twoRanges, name: 'Mass 4' }, new Date('2026-11-01'))
+    fresh = logSet(fresh, ref(fresh, 0, 0, 0, 0), heavy)
+    fresh = logSet(fresh, ref(fresh, 0, 1, 0, 0), light)
+    const history = liftHistory(fresh, ref(fresh, 0, 1, 0, 1), [old, fresh])
+    // The current session (week 1 Lower 2) isn't history; earlier days this week are.
+    expect(history.map((s) => `${s.meso.name} ${s.weekIndex} ${s.dayName}`)).toEqual(['Mass 4 0 Lower 1', 'Mass 3 3 Lower 2', 'Mass 3 3 Lower 1', 'Mass 3 0 Lower 2', 'Mass 3 0 Lower 1'])
+    expect(history[0]!.thisMeso).toBe(true)
+    expect(history[1]!.thisMeso).toBe(false)
   })
 })

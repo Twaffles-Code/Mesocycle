@@ -127,51 +127,121 @@ export function nextExercise(day: Day, currentId?: string): DayExercise | null {
 
 // ── Suggestions ──────────────────────────────────────────────────────────
 
+/** "15 – 20 " and "15-20" are the same rep range. */
+export function repRangeKey(targetReps: string): string {
+  return targetReps.replace(/[–—]/g, '-').replace(/\s+/g, '').toLowerCase()
+}
+
+/** One past time you did a lift: one exercise on one day, with at least one logged set. */
+export interface LiftSession {
+  meso: Meso
+  weekIndex: number
+  dayName: string
+  exercise: DayExercise
+  /** True when it's from the meso you're logging in now. */
+  thisMeso: boolean
+}
+
+/** Does this session have a set planned in this rep range? */
+export function hasRepRange(session: LiftSession, targetReps: string): boolean {
+  const key = repRangeKey(targetReps)
+  return session.exercise.sets.some((s) => repRangeKey(s.targetReps) === key)
+}
+
+/**
+ * Every earlier time you logged this lift (same exercise name), newest first:
+ * earlier days in this meso, then earlier mesos. The set you're on now isn't included.
+ */
+export function liftHistory(meso: Meso, ref: SetRef, allMesos: Meso[] = []): LiftSession[] {
+  const weekIndex = findWeekIndex(meso, ref.weekId)
+  const dayIndex = meso.weeks[weekIndex]?.days.findIndex((d) => d.id === ref.dayId) ?? -1
+  const ex = meso.weeks[weekIndex]?.days[dayIndex]?.exercises.find((e) => e.id === ref.exerciseId)
+  if (!ex) return []
+  const key = exerciseKey(ex.name)
+  const sessions: LiftSession[] = []
+
+  const collect = (m: Meso, before: { week: number; day: number } | null) => {
+    for (let w = m.weeks.length - 1; w >= 0; w--) {
+      const days = m.weeks[w]!.days
+      for (let d = days.length - 1; d >= 0; d--) {
+        if (before && (w > before.week || (w === before.week && d >= before.day))) continue
+        const day = days[d]!
+        for (const match of day.exercises) {
+          if (exerciseKey(match.name) !== key || !match.sets.some((s) => s.status === 'done')) continue
+          sessions.push({ meso: m, weekIndex: w, dayName: day.name, exercise: match, thisMeso: m.id === meso.id })
+        }
+      }
+    }
+  }
+
+  collect(meso, { week: weekIndex, day: dayIndex })
+  const earlier = allMesos.filter((m) => m.id !== meso.id && m.createdAt < meso.createdAt).sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+  for (const other of earlier) collect(other, null)
+  return sessions
+}
+
 export interface PreviousSet {
   weight: number | null
   reps: number | null
   rir: number | null
   /** Index of the week it came from; pass it to weekLabel() to show "Week 2". */
   weekIndex: number
+  dayName: string
+  /** The rep range that set was planned for. */
+  targetReps: string
+  /** False when nothing in your history matched this set's rep range, so this is a different one. */
+  sameRange: boolean
   /** Set when it came from an earlier meso rather than this one. */
   source?: Meso
 }
 
 /**
- * The same set (same exercise name, same set number) from the most recent
- * earlier week where it was logged. Checks the same day slot first, then any day.
+ * What you did last time for this set: the most recent earlier week where this lift
+ * was logged in the same rep range, preferring the same day (so a lift you do
+ * heavy on one day and light on another compares like with like). Within that
+ * session, the same set number if it was logged, else its last logged set in range.
+ * If you've never done this rep range, falls back to the most recent of any range.
  */
 export function previousPerformance(meso: Meso, ref: SetRef, allMesos: Meso[] = []): PreviousSet | null {
   const weekIndex = findWeekIndex(meso, ref.weekId)
-  const week = meso.weeks[weekIndex]
-  const dayIndex = week?.days.findIndex((d) => d.id === ref.dayId) ?? -1
-  const ex = week?.days[dayIndex]?.exercises.find((e) => e.id === ref.exerciseId)
+  const day = meso.weeks[weekIndex]?.days.find((d) => d.id === ref.dayId)
+  const ex = day?.exercises.find((e) => e.id === ref.exerciseId)
   const setIndex = ex?.sets.findIndex((s) => s.id === ref.setId) ?? -1
-  if (!ex || setIndex === -1) return null
-  const key = exerciseKey(ex.name)
+  if (!day || !ex || setIndex === -1) return null
+  const range = repRangeKey(ex.sets[setIndex]!.targetReps)
+  const dayKey = exerciseKey(day.name)
 
-  for (let w = weekIndex - 1; w >= 0; w--) {
-    const days = meso.weeks[w]!.days
-    const sameSlotFirst = [days[dayIndex], ...days.filter((_, i) => i !== dayIndex)]
-    for (const day of sameSlotFirst) {
-      const match = day?.exercises.find((e) => exerciseKey(e.name) === key)
-      const set = match?.sets[setIndex]
-      if (set?.status === 'done') return { weight: set.weight, reps: set.reps, rir: set.rir, weekIndex: w }
-    }
+  // Earlier weeks only (not earlier days this week), and within each week the same day first.
+  const sessions = liftHistory(meso, ref, allMesos).filter((s) => !s.thisMeso || s.weekIndex < weekIndex)
+  const ordered = sessions
+    .map((s, i) => ({ s, i }))
+    .sort((a, b) => {
+      if (a.s.meso.id !== b.s.meso.id || a.s.weekIndex !== b.s.weekIndex) return a.i - b.i
+      const aSame = exerciseKey(a.s.dayName) === dayKey ? 0 : 1
+      const bSame = exerciseKey(b.s.dayName) === dayKey ? 0 : 1
+      return aSame - bSame || a.i - b.i
+    })
+    .map(({ s }) => s)
+
+  const pick = (session: LiftSession, inRange: boolean): WorkoutSet | undefined => {
+    const ok = (s: WorkoutSet | undefined) => s?.status === 'done' && (!inRange || repRangeKey(s.targetReps) === range)
+    const same = session.exercise.sets[setIndex]
+    return ok(same) ? same : session.exercise.sets.filter(ok).at(-1)
   }
-  return fromEarlierMeso(meso, key, setIndex, allMesos)
-}
 
-/** Falls back to the latest logged week of the same lift in the most recent earlier meso that has it. */
-function fromEarlierMeso(meso: Meso, key: string, setIndex: number, allMesos: Meso[]): PreviousSet | null {
-  const earlier = allMesos.filter((m) => m.id !== meso.id && m.createdAt < meso.createdAt).sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-  for (const other of earlier) {
-    for (let w = other.weeks.length - 1; w >= 0; w--) {
-      for (const day of other.weeks[w]!.days) {
-        const match = day.exercises.find((e) => exerciseKey(e.name) === key)
-        if (!match) continue
-        const set = match.sets[setIndex]?.status === 'done' ? match.sets[setIndex] : match.sets.filter((s) => s.status === 'done').at(-1)
-        if (set) return { weight: set.weight, reps: set.reps, rir: set.rir, weekIndex: w, source: other }
+  for (const inRange of [true, false]) {
+    for (const session of ordered) {
+      const set = pick(session, inRange)
+      if (!set) continue
+      return {
+        weight: set.weight,
+        reps: set.reps,
+        rir: set.rir,
+        weekIndex: session.weekIndex,
+        dayName: session.dayName,
+        targetReps: set.targetReps,
+        sameRange: inRange,
+        ...(session.thisMeso ? {} : { source: session.meso }),
       }
     }
   }
