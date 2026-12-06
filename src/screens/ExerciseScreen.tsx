@@ -4,12 +4,26 @@
 
 import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { logSet, nextExercise, nextPendingSetIndex, previousPerformance, resetSet, setExerciseSkipped, skipSet, suggestedEntry, type SetRef } from '../domain/logging'
+import {
+  hasRepRange,
+  liftHistory,
+  logSet,
+  nextExercise,
+  nextPendingSetIndex,
+  previousPerformance,
+  resetSet,
+  setExerciseSkipped,
+  skipSet,
+  suggestedEntry,
+  type LiftSession,
+  type PreviousSet,
+  type SetRef,
+} from '../domain/logging'
 import { INTENSITY_LEVELS, intensityOf } from '../domain/intensity'
 import { exerciseProgress, weekLabel } from '../domain/meso'
 import type { Day, DayExercise, Meso, Units, Week } from '../domain/types'
 import { Badge, NotFound, NumberInput, Screen } from '../ui/components'
-import { num, performed, setTarget } from '../ui/format'
+import { exerciseTarget, num, performed, performedShort, setTarget } from '../ui/format'
 import { paths, useRouteData } from '../ui/useRouteData'
 
 export function ExerciseScreen() {
@@ -114,7 +128,10 @@ function ExerciseLogger({ meso, week, weekIndex, day, exercise }: { meso: Meso; 
 function ExerciseSwitcher({ day, currentId, onPick }: { day: Day; currentId: string; onPick: (ex: DayExercise) => void }) {
   const active = useRef<HTMLButtonElement>(null)
   // Exercises further down the day sit off-screen to the right; bring the current one into view.
-  useEffect(() => active.current?.scrollIntoView({ block: 'nearest', inline: 'center' }), [currentId])
+  // Braces matter: newer browsers return a Promise from scrollIntoView, and React would call it as a cleanup.
+  useEffect(() => {
+    active.current?.scrollIntoView({ block: 'nearest', inline: 'center' })
+  }, [currentId])
   return (
     <nav className="switcher" aria-label="Exercises in this day">
       {day.exercises.map((ex) => (
@@ -146,6 +163,8 @@ function SetForm(props: {
   const set = props.meso.weeks.find((w) => w.id === props.setRef.weekId)!.days.find((d) => d.id === props.setRef.dayId)!.exercises.find((e) => e.id === props.setRef.exerciseId)!.sets[props.index]!
   const [initial] = useState(() => suggestedEntry(props.meso, props.setRef, store.mesos))
   const [previous] = useState(() => previousPerformance(props.meso, props.setRef, store.mesos))
+  const [history] = useState(() => liftHistory(props.meso, props.setRef, store.mesos))
+  const [showHistory, setShowHistory] = useState(false)
   const [weight, setWeight] = useState(initial.weight)
   const [reps, setReps] = useState(initial.reps)
   const [rir, setRir] = useState(initial.rir)
@@ -164,10 +183,16 @@ function SetForm(props: {
       </div>
       <p className="target">Target: {setTarget(set, props.units)}</p>
       {previous && (
-        <p className="muted small">
-          {previous.source ? `${previous.source.name} · ` : ''}{weekLabel(previous.source ?? props.meso, previous.weekIndex)}: {performed(previous, props.units)}
-        </p>
+        <button className="prev-toggle" aria-expanded={showHistory} onClick={() => setShowHistory(!showHistory)}>
+          <span>
+            {previousLabel(previous, props.meso)}: {performed(previous, props.units)}
+          </span>
+          <span className={`chevron${showHistory ? ' open' : ''}`} aria-hidden>
+            ›
+          </span>
+        </button>
       )}
+      {showHistory && <LiftHistory sessions={history} targetReps={set.targetReps} previous={previous} units={props.units} />}
 
       <div className="big-field">
         <span>Weight ({props.units})</span>
@@ -232,5 +257,64 @@ function SetForm(props: {
         </button>
       </div>
     </section>
+  )
+}
+
+/** "Mass 3 · Week 4 · Lower 2", plus the rep range when it isn't the one you're doing now. */
+function previousLabel(previous: PreviousSet, meso: Meso): string {
+  const where = sessionLabel(previous.source ?? meso, previous.weekIndex, previous.dayName, !previous.source)
+  return previous.sameRange ? where : `${where} (${previous.targetReps})`
+}
+
+function sessionLabel(meso: Meso, weekIndex: number, dayName: string, thisMeso: boolean): string {
+  return [thisMeso ? '' : meso.name, weekLabel(meso, weekIndex), dayName].filter(Boolean).join(' · ')
+}
+
+const HISTORY_PAGE = 6
+
+/** Earlier sessions of this lift, newest first. Starts on this set's rep range; "All" shows the rest. */
+function LiftHistory({ sessions, targetReps, previous, units }: { sessions: LiftSession[]; targetReps: string; previous: PreviousSet | null; units: Units }) {
+  const inRange = sessions.filter((s) => hasRepRange(s, targetReps))
+  const [all, setAll] = useState(inRange.length === 0)
+  const [shown, setShown] = useState(HISTORY_PAGE)
+  const list = all ? sessions : inRange
+  const isPrevious = (s: LiftSession) =>
+    previous !== null && s.weekIndex === previous.weekIndex && s.dayName === previous.dayName && (previous.source ? s.meso.id === previous.source.id : s.thisMeso)
+
+  return (
+    <div className="lift-history">
+      {inRange.length > 0 && inRange.length < sessions.length && (
+        <div className="history-filter" role="radiogroup" aria-label="Which sessions">
+          <button role="radio" aria-checked={!all} className={all ? '' : 'active'} onClick={() => setAll(false)}>
+            {targetReps} reps
+          </button>
+          <button role="radio" aria-checked={all} className={all ? 'active' : ''} onClick={() => setAll(true)}>
+            All
+          </button>
+        </div>
+      )}
+      <ol className="history-list">
+        {list.slice(0, shown).map((s) => (
+          <li key={`${s.meso.id}-${s.exercise.id}`} className={isPrevious(s) ? 'current' : ''}>
+            <div className="history-head">
+              <span>{sessionLabel(s.meso, s.weekIndex, s.dayName, s.thisMeso)}</span>
+              <span className="muted small">{exerciseTarget(s.exercise.sets, units)}</span>
+            </div>
+            <div className="history-sets">
+              {s.exercise.sets.map((set) => (
+                <span key={set.id} className={set.status === 'done' ? '' : 'muted'}>
+                  {set.status === 'done' ? performedShort(set) : set.status === 'skipped' ? 'skipped' : '—'}
+                </span>
+              ))}
+            </div>
+          </li>
+        ))}
+      </ol>
+      {list.length > shown && (
+        <button className="btn btn-ghost btn-block" onClick={() => setShown(shown + HISTORY_PAGE)}>
+          Show older ({list.length - shown})
+        </button>
+      )}
+    </div>
   )
 }

@@ -25,3 +25,7 @@ dist-ssr
 
 # Personal program configs stay on this computer only
 my-configs/
+
+# Playwright run output (screenshot baselines in e2e/*-snapshots/ are kept)
+test-results/
+playwright-report/

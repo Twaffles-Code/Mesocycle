@@ -32,6 +32,12 @@ export function performed(s: Pick<WorkoutSet, 'weight' | 'reps' | 'rir'>, units:
   return `${load} × ${num(s.reps)}${s.rir === null ? '' : ` ${intensityEmoji(s.rir)}`}`
 }
 
+/** "360×20 🙂" — the compact form for lists of sets. */
+export function performedShort(s: Pick<WorkoutSet, 'weight' | 'reps' | 'rir'>): string {
+  const load = s.weight === null ? 'BW' : num(s.weight)
+  return `${load}×${num(s.reps)}${s.rir === null ? '' : ` ${intensityEmoji(s.rir)}`}`
+}
+
 /** Turns text from a number box into a number. Accepts "77,5" because some iPhone keypads type commas. */
 export function parseNumber(text: string): number | null {
   const cleaned = text.trim().replace(',', '.')
