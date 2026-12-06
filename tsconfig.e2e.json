@@ -1,0 +1,9 @@
+{
+  // Playwright browser tests: Node types, and they import the app's domain code to build test data.
+  "extends": "./tsconfig.test.json",
+  "compilerOptions": {
+    "tsBuildInfoFile": "./node_modules/.tmp/tsconfig.e2e.tsbuildinfo"
+  },
+  "include": ["e2e", "playwright.config.ts", "src/domain", "src/build-info.d.ts"],
+  "exclude": []
+}
